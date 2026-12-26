@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::Path};
 mod vision;
 mod flow;
 mod spatial;
+mod decoder;
 type Coord = [usize; 3];
 
 fn norm(x: &Tensor, eps: f64) -> Result<Tensor> {
