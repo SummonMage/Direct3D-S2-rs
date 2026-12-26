@@ -80,12 +80,13 @@ pub fn occupancy(path:&Path,z:&Tensor)->Result<Vec<Coord>>{
     let w=Weights::load(path,Some("vae"),"decoder.")?;
     let mut side=16;
     let mut h=w.dense_conv("input_layer",z,side)?;
-    for i in 0..2 {
+    for i in 0..4 {
         h=w.dense_residual(&format!("middle_block.{i}"),&h,side)?;
     }
-    for i in 0..8 {
+    // Four residual blocks per resolution, with a shuffle between stages.
+    for i in 0..14 {
         let block=format!("blocks.{i}");
-        if i==2 || i==5 {
+        if i==4 || i==9 {
             h=shuffle(&w.dense_conv(&format!("{block}.conv"),&h,side)?,side)?;
             side*=2;
         } else {
@@ -94,10 +95,16 @@ pub fn occupancy(path:&Path,z:&Tensor)->Result<Vec<Coord>>{
     }
     let a=w.ln("out_layer.0",&h,1e-5)?.silu()?;
     let logits=w.dense_conv("out_layer.2",&a,side)?.squeeze(1)?.to_vec1::<f32>()?;
+    sparse_coords(side,&logits)
+}
+
+fn sparse_coords(side:usize,logits:&[f32])->Result<Vec<Coord>>{
+    ensure!(logits.len()==side.pow(3),"invalid occupancy grid");
     ensure!(logits.iter().all(|x|x.is_finite()),"non-finite occupancy");
-    // sigmoid(logit) >= 0.5; sort into contiguous 8^3 selection blocks.
+    // sigmoid(logit) >= 0.1; sort into contiguous 8^3 selection blocks.
+    let threshold=(0.1f32/0.9).ln();
     let mut coords:Vec<_>=grid(side).into_iter().zip(logits)
-        .filter_map(|(p,l)|(l>=0.).then_some(p)).collect();
+        .filter_map(|(p,&l)|(l>=threshold).then_some(p)).collect();
     ensure!(!coords.is_empty(),"dense decoder produced no occupied voxels");
     coords.sort_by_key(|p|p.map(|v|v/8));
     Ok(coords)
@@ -211,6 +218,19 @@ pub fn sdf(path:&Path,coords:&[Coord],z:&Tensor)->Result<Vec<f32>>{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occupancy_threshold_axes_and_block_order() -> Result<()> {
+        let mut logits = vec![-2.2; 16usize.pow(3)];
+        assert!(sparse_coords(16,&logits).is_err());
+        logits[8] = 1.;
+        logits[16] = -2.19;
+        logits[256] = 0.;
+        assert_eq!(sparse_coords(16,&logits)?, [[0,1,0],[1,0,0],[0,0,8]]);
+        logits[0] = f32::NAN;
+        assert!(sparse_coords(16,&logits).is_err());
+        Ok(())
+    }
 
     #[test]
     fn dense_padding_channels_and_axes()->Result<()>{

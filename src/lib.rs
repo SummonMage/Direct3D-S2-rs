@@ -6,6 +6,9 @@ mod vision;
 mod flow;
 mod spatial;
 mod decoder;
+mod mesh;
+mod pipeline;
+pub use pipeline::generate;
 type Coord = [usize; 3];
 
 fn norm(x: &Tensor, eps: f64) -> Result<Tensor> {

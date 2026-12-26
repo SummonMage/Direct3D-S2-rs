@@ -86,21 +86,22 @@ fn schedule(n:usize,shift:f64)->Vec<f64>{
 
 pub fn sample(path:&Path,coords:&[Coord],cond:&Tensor,rng:&mut Noise,steps:usize,sparse:bool)->Result<Tensor>{
     let w=Weights::load(path,Some("dit"),"")?;
-    let (c,shift)=if sparse{(16,6.)}else{(8,3.)};
+    let c=if sparse{16}else{8};
     let layout=sparse.then(||Layout::new(coords)).transpose()?;
     let pe=positions(coords,1024)?;
     let noise=Tensor::from_vec(rng.latent(coords.len()*c),(coords.len(),c),&Device::Cpu)?;
     // Dense initial noise is NCDHW in the original; sparse noise is token major.
     let mut x=if sparse{noise}else{noise.reshape((c,()))?.t()?.contiguous()?};
     let blank=cond.zeros_like()?;
-    for (i,s) in schedule(steps,shift).windows(2).enumerate(){
+    // Direct3D-S2 v1.1 dense and sparse-512 both use shift 6 and unit latent scale.
+    for (i,s) in schedule(steps,6.).windows(2).enumerate(){
         eprintln!("{} {}/{steps}",if sparse {"sparse"}else{"dense"},i+1);
         let p=w.predict(&x,s[0]*1000.,&pe,cond,layout.as_ref())?;
         let n=w.predict(&x,s[0]*1000.,&pe,&blank,layout.as_ref())?;
         let velocity=(p.affine(7.,0.)?-n.affine(6.,0.)?)?;
         x=(&x+velocity.affine(s[1]-s[0],0.)?)?;
     }
-    Ok(if sparse{x.affine(1./0.18178,0.)?}else{x})
+    Ok(x)
 }
 
 #[cfg(test)]
