@@ -240,7 +240,7 @@ mod tests {
         let w=Weights(HashMap::from([
             ("c.weight".into(),Tensor::from_vec(kernel,(1,2,3,3,3),&Device::Cpu)?),
             ("c.bias".into(),Tensor::new(&[1f32],&Device::Cpu)?),
-        ]));
+        ]), HashMap::new());
         let x=Tensor::arange(0f32,16.,&Device::Cpu)?.reshape((8,2))?;
         assert_eq!(w.dense_conv("c",&x,2)?.squeeze(1)?.to_vec1::<f32>()?,
             [15.,11.,27.,15.,23.,1.,31.,1.]);
@@ -266,7 +266,7 @@ mod tests {
         let w=Weights(HashMap::from([
             ("c.conv.kernel".into(),Tensor::from_vec(kernel,(27,1,1),&Device::Cpu)?),
             ("c.conv.bias".into(),Tensor::new(&[0f32],&Device::Cpu)?),
-        ]));
+        ]), HashMap::new());
         let x=Tensor::arange(0f32,16.,&Device::Cpu)?.reshape((16,1))?;
         let y=w.sparse_conv("c",&x,&g,true)?.squeeze(1)?.to_vec1::<f32>()?;
         for (i,actual) in y.iter().enumerate(){

@@ -20,5 +20,6 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let _session = mage_inference::runtime::Session::enter().map_err(anyhow::Error::msg)?;
     direct3d_s2::generate(&args.weights, &args.image, args.seed, &args.output)
 }

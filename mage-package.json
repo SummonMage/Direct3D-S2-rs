@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "executable": "direct3d-s2",
+  "operations": {
+    "direct3d-s2.mesh": {
+      "args": ["--image", "@image.png", "--seed", "$seed", "--output", "!result.glb"],
+      "params": {"seed": "u32"}
+    }
+  }
+}

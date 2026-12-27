@@ -32,19 +32,32 @@ fn attention(q: &Tensor, k: &Tensor, v: &Tensor, heads: usize) -> Result<Tensor>
     Ok(Tensor::cat(&out,0)?)
 }
 
-struct Weights(HashMap<String, Tensor>);
+struct Weights(HashMap<String, Tensor>, HashMap<String, mage_inference::candle09::Linear>);
 
 impl Weights {
     fn load(path: &Path, key: Option<&str>, prefix: &str) -> Result<Self> {
         let archive = PthTensors::new(path, key)?;
         let mut weights = HashMap::new();
+        let mut projections = HashMap::new();
         for name in archive.tensor_infos().keys().filter(|s| s.starts_with(prefix)) {
             if let Some(t) = archive.get(name)? {
-                weights.insert(name[prefix.len()..].to_owned(), t.to_dtype(DType::F32)?);
+                let name = &name[prefix.len()..];
+                let weight = t.to_dtype(DType::F32)?;
+                // Pack once for all flow steps, leaving conditioning and heads dense.
+                if let Some(layer) = name.strip_suffix(".weight") {
+                    if weight.rank() == 2 && layer.starts_with("blocks.")
+                        && (layer.contains(".mlp.") ||
+                            (layer.contains("attn.") && !layer.contains(".gate.")))
+                    {
+                        projections.insert(layer.to_owned(), mage_inference::candle09::Linear::new(weight, None));
+                        continue;
+                    }
+                }
+                weights.insert(name.to_owned(), weight);
             }
         }
-        ensure!(!weights.is_empty(), "missing {key:?} / {prefix} in {}", path.display());
-        Ok(Self(weights))
+        ensure!(!weights.is_empty() || !projections.is_empty(), "missing {key:?} / {prefix} in {}", path.display());
+        Ok(Self(weights, projections))
     }
 
     fn get(&self, name: &str) -> Result<&Tensor> {
@@ -52,7 +65,10 @@ impl Weights {
     }
 
     fn linear(&self, name: &str, x: &Tensor) -> Result<Tensor> {
-        let y = x.matmul(&self.get(&format!("{name}.weight"))?.t()?)?;
+        let y = match self.1.get(name) {
+            Some(layer) => x.apply(layer)?,
+            None => x.matmul(&self.get(&format!("{name}.weight"))?.t()?)?,
+        };
         Ok(match self.0.get(&format!("{name}.bias")) {
             Some(b) => y.broadcast_add(b)?,
             None => y,
