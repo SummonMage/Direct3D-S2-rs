@@ -1,4 +1,4 @@
-//! CPU reference inference for Direct3D-S2.
+//! Direct3D-S2 inference with shared CPU and Vulkan attention.
 use anyhow::{Result, ensure};
 use candle_core::{DType, Device, Tensor, pickle::PthTensors};
 use std::{collections::HashMap, path::Path};
@@ -16,20 +16,8 @@ fn norm(x: &Tensor, eps: f64) -> Result<Tensor> {
     Ok(y.broadcast_div(&(y.sqr()?.mean_keepdim(1)? + eps)?.sqrt()?)?)
 }
 
-// Token major [n, heads * width]. Limit scores to 256 rows per head.
 fn attention(q: &Tensor, k: &Tensor, v: &Tensor, heads: usize) -> Result<Tensor> {
-    let (n, c) = q.dims2()?;
-    let d = c / heads;
-    let split = |x: &Tensor| x.reshape(((), heads, d))?.transpose(0, 1)?.contiguous();
-    let (q, k, v) = (split(q)?, split(k)?.transpose(1, 2)?, split(v)?);
-    let mut out = Vec::new();
-    for i in (0..n).step_by(256) {
-        let qi = q.narrow(1, i, (n-i).min(256))?.contiguous()?;
-        let score = qi.matmul(&k)?.affine((d as f64).sqrt().recip(), 0.)?;
-        let p = candle_nn::ops::softmax_last_dim(&score)?;
-        out.push(p.matmul(&v)?.transpose(0,1)?.reshape(((),c))?);
-    }
-    Ok(Tensor::cat(&out,0)?)
+    Ok(mage_inference::candle09::geometry::attention(q, k, v, heads)?)
 }
 
 struct Weights(HashMap<String, Tensor>, HashMap<String, mage_inference::candle09::Linear>);
@@ -67,7 +55,7 @@ impl Weights {
     fn linear(&self, name: &str, x: &Tensor) -> Result<Tensor> {
         let y = match self.1.get(name) {
             Some(layer) => x.apply(layer)?,
-            None => x.matmul(&self.get(&format!("{name}.weight"))?.t()?)?,
+            None => mage_inference::candle09::matmul(x, &self.get(&format!("{name}.weight"))?.t()?)?,
         };
         Ok(match self.0.get(&format!("{name}.bias")) {
             Some(b) => y.broadcast_add(b)?,
